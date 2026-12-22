@@ -1,0 +1,751 @@
+# rules/transaction_rules.yaml -- rule catalogue used by stage2/rules.py (thresholds are read from HERE).
+# Primary sources checked 2026-12-22. Edit thresholds here only; statutory values follow the law and must not be "tuned".
+# Rules without a detector are listed in rule_hits.json under not_implemented with the reason.
+#
+# Rule catalogue for the offline statement-analysis tool.
+# Every output of these rules is a FLAG "for CA review". No rule asserts that any person committed an offence.
+#
+# Field meanings
+#   kind:          statutory = number is written in a law/rule/direction (value is NOT tunable, only the
+#                  detection logic is).  heuristic = tunable placeholder, no legal force.
+#   threshold:     mapping of named values. Rupees are plain integers (₹10 lakh = 1000000).
+#   comparison:    in `detect`/`notes` the exact operator in the law is stated (">" vs ">="). Several
+#                  provisions say "more than" / "exceeds" and others "or more": keep the operator exactly.
+#   verification:  verified   = number seen in the PRIMARY text during this research (see notes for which text)
+#                  unverified = not seen in primary text (reason in notes)
+#   channel_filter: values of the `channel` field: CASH, CHQ, NEFT, RTGS, IMPS, UPI, ATM, CARD, INTERNAL, WIRE, ANY
+#   direction:     CREDIT | DEBIT | BOTH
+#   Transaction fields available: date, account, counterparty, amount, direction, balance, channel,
+#                  narration (free text), source_page.
+#
+# Primary-source files actually read in this research (text extracted and searched):
+#   [PMLR]  PML (Maintenance of Records) Rules 2005, consolidated copy hosted by FIU-IND
+#           https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf   (25 pp; includes the 2020 amendments; NOT confirmed to be the very latest consolidation)
+#   [PMLA]  PMLA 2002 as amended, FIU-IND copy  https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_Act_2002.pdf
+#   [ITA25] Income-tax Act 2025 (No. 30 of 2025), Gazette of India Extraordinary 21-Aug-2025
+#           https://egazette.gov.in/WriteReadData/2025/265620.pdf  (as ENACTED; the Finance Act 2026 consolidated text was not read)
+#   [KYC]   RBI Master Direction - KYC Direction 2016, updated as on 14-Aug-2025
+#           https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566
+#   [FIUSTR] FIU-IND STR Trend Analysis Report 2010
+#           https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf
+# incometaxindia.gov.in (Income-tax Act 1961 pages, Rules 1962) returned HTTP 403 to automated access, so
+# 1961-Act / 1962-Rules wording could not be read in the primary site; where only that was available the
+# rule is marked unverified.
+
+rules:
+
+# =====================  A. PMLA 2002 / PML Rules 2005 (statutory)  =====================
+
+- id: pml_ctr_single_cash_gt_10l
+  title: "Cash transaction above ₹10 lakh (CTR-reportable) - for CA review"
+  kind: statutory
+  threshold: {amount: 1000000, operator: ">"}
+  unit: INR per transaction
+  window: single transaction
+  channel_filter: [CASH]
+  direction: BOTH
+  source_law: "PML (Maintenance of Records) Rules 2005, Rule 3(1)(A); reporting by Rule 8(1) (15th of succeeding month)"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Any CASH row (cash deposit, cash withdrawal, CDM deposit) with amount > 1,000,000 (strictly greater). Statement rows usually do not separate counterparties, so test per row."
+  notes: "Rule text: 'all cash transactions of the value of more than ten lakh rupees or its equivalent in foreign currency'. It is MORE THAN, not 'or more'. The duty to report is the bank's (reporting entity), not the customer's; the flag only tells the CA the bank would have had a CTR trigger."
+
+- id: pml_ctr_integrally_connected_month
+  title: "Series of cash transactions each below ₹10 lakh, monthly aggregate above ₹10 lakh - for CA review"
+  kind: statutory
+  threshold: {each_below: 1000000, monthly_aggregate_above: 1000000}
+  unit: INR
+  window: calendar month
+  channel_filter: [CASH]
+  direction: BOTH
+  source_law: "PML Rules 2005, Rule 3(1)(B)"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Group CASH rows by account + calendar month. Compute sum of credits and sum of debits SEPARATELY (the rule does not say they net; treat deposits and withdrawals as two series, plus a combined view as an info line). Flag when sum > 1,000,000 and every individual row <= 1,000,000 (rows >10L are already caught by pml_ctr_single_cash_gt_10l)."
+  notes: "Rule text: series 'individually valued below Rupees Ten lakh ... within a month and the monthly aggregate exceeds ... Ten lakh'. 'Integrally connected' is a legal judgement; the tool aggregates all cash rows of the account-month and leaves the judgement to the CA. Whether FIU practice aggregates deposits+withdrawals together or separately is not stated in the rule text -> show both."
+
+- id: pml_npo_receipts_gt_10l
+  title: "Receipt by a non-profit organisation above ₹10 lakh - for CA review"
+  kind: statutory
+  threshold: {amount: 1000000, operator: ">"}
+  unit: INR per transaction
+  window: single transaction
+  channel_filter: [ANY]
+  direction: CREDIT
+  source_law: "PML Rules 2005, Rule 3(1)(BA) (NPO defined in Rule 2(1)(cf))"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Only if the account holder is tagged as a non-profit (trust / society / section 8 company) by the CA in case metadata: any CREDIT > 1,000,000 in any channel."
+  notes: "Needs the case-level attribute is_non_profit. Not derivable from a statement alone. Note 'more than'."
+
+- id: pml_counterfeit_or_forgery_cash
+  title: "Cash transaction involving counterfeit notes / forged document (Counterfeit Currency Report)"
+  kind: statutory
+  threshold: {}
+  unit: n/a
+  window: n/a
+  channel_filter: [CASH]
+  direction: BOTH
+  source_law: "PML Rules 2005, Rule 3(1)(C); Rule 8(1)"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "NOT detectable from transaction rows (a statement does not record counterfeit detection). Optional narration keyword search (e.g. 'counterfeit', 'FICN', 'fake note') only as a weak hint."
+  notes: "Listed so the CA knows the category exists. Do not implement as an automated flag beyond keyword hint."
+
+- id: pml_str_unusual_complexity
+  title: "Possible suspicious-transaction pattern (unusual complexity / no apparent economic rationale) - for CA review"
+  kind: statutory
+  threshold: {value_limit: none}
+  unit: n/a (no minimum value)
+  window: judgement based
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "PML Rules 2005, Rule 2(1)(g) (definition of 'suspicious transaction'), Rule 3(1)(D), Rule 8(2) (report 'promptly')"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "No numeric test exists in law. This is the parent category: every heuristic rule below that cites 'STR indicator' rolls up here. The tool should present clustered heuristic flags as 'patterns a bank analyst may treat as STR indicators'."
+  notes: "Rule 2(1)(g): reasonable ground of suspicion of proceeds of a scheduled offence 'regardless of the value involved'; OR unusual or unjustified complexity; OR no economic rationale or bona fide purpose. The 7-working-day timeline appears in the FIU-IND STR Trend Analysis Report (2010) - see pml_str_timeline; the Rule 8(2) text itself says 'promptly'."
+
+- id: pml_cross_border_wire_gt_5l
+  title: "Cross-border wire transfer above ₹5 lakh (CBWTR-reportable) - for CA review"
+  kind: statutory
+  threshold: {amount: 500000, operator: ">"}
+  unit: INR (or foreign-currency equivalent) per transfer
+  window: single transaction
+  channel_filter: [WIRE]
+  direction: BOTH
+  source_law: "PML Rules 2005, Rule 3(1)(E); Rule 8(1)"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Rows whose channel is WIRE/SWIFT/inward-outward remittance/FIRC/'FCY' narration with amount > 500,000 INR-equivalent. Statements rarely give the INR equivalent for foreign-currency rows -> use the INR column as shown."
+  notes: "Rule text: 'more than Five lakh rupees ... where either the origin or destination of fund is in India'. 'More than', not 'or more'."
+
+- id: pml_immovable_property_50l
+  title: "Purchase/sale of immovable property valued at ₹50 lakh or more registered by the reporting entity"
+  kind: statutory
+  threshold: {amount: 5000000, operator: ">="}
+  unit: INR per transaction
+  window: single transaction
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "PML Rules 2005, Rule 3(1)(F); quarterly report Rule 8(3)"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_2005.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Applies to registrars/registering entities, not to bank statements. At most: large debit/credit >= 5,000,000 with narration keywords (registration, sub-registrar, 'property', 'stamp duty') as an informational note."
+  notes: "Included for completeness; low relevance to statement analysis."
+
+- id: pml_record_retention_5y
+  title: "Record retention: transaction records 5 years from date of transaction; identity/account records 5 years after relationship ends"
+  kind: statutory
+  threshold: {transactions_years: 5, identity_records_years_after_closure: 5}
+  unit: years
+  window: n/a
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "PMLA 2002 s.12(3), s.12(4) (Rule 6 of the PML Rules is now omitted); RBI KYC MD para 46"
+  source_url: "https://fiuindia.gov.in/pdfs/AML_legislation/PMLA_Act_2002.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Not a transaction flag. Use as a data-quality note: if the requested analysis window includes statements older than 5 years, remind the CA that the bank may no longer be obliged to hold them; tool's own case retention is a separate policy decision."
+  notes: "Seen in PMLA s.12(3)/(4) and RBI MD para 46(a),(b)."
+
+- id: pml_str_timeline
+  title: "STR / CTR filing timelines (context only)"
+  kind: statutory
+  threshold: {ctr_by_day_of_next_month: 15, str_working_days: 7}
+  unit: days
+  window: n/a
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "PML Rules 2005 Rule 8(1) (CTR/NTR/CCR/CBWTR by 15th of succeeding month); STR 'promptly' Rule 8(2); '7 working days' per FIU-IND STR Trend Analysis Report 2010"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Not detected from statements. Reference data for the case-summary export."
+  notes: "The 7-working-day figure is stated in an FIU-IND report (2010), not in the Rule text; the current FIU-IND guidance may differ. Marked verified for the 15th-day rule only (Rule text); 7 days is as quoted by FIU-IND."
+
+- id: pml_occasional_txn_cdd_50k
+  title: "Occasional transaction of ₹50,000 or more (CDD trigger), incl. several connected transactions"
+  kind: statutory
+  threshold: {amount: 50000, operator: ">="}
+  unit: INR
+  window: single or several connected transactions
+  channel_filter: [CASH, CHQ, NEFT, RTGS, IMPS, UPI, WIRE]
+  direction: BOTH
+  source_law: "PML Rules 2005 Rule 9(1); RBI KYC MD para 13(e), 14"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Relevant for walk-in (non-account) customers. In statement analysis use only as the lower band for the structuring heuristic (see heur_structuring_below_threshold)."
+  notes: "RBI KYC also states the RE must identify customers it 'has reason to believe ... is intentionally structuring a transaction into a series of transactions below the threshold of rupees fifty thousand'."
+
+# =====================  B. RBI Master Direction - KYC (statutory/regulatory)  =====================
+
+- id: rbi_kyc_monitor_high_turnover_vs_balance
+  title: "High account turnover inconsistent with the balance maintained - for CA review"
+  kind: statutory
+  threshold: {}
+  unit: n/a (RBI gives no numeric value)
+  window: "judgement (tool default: per calendar month)"
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "RBI MD-KYC 2016 (updated 14-Aug-2025) para 36 (bullets: large/complex transactions incl. RTGS with unusual patterns; transactions above category thresholds; high turnover inconsistent with balance; third-party cheques followed by large cash withdrawals); para 37 (monitoring aligned to risk category)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Implemented through heuristic rule heur_turnover_to_balance (the RBI text gives no number; the numeric cut-off there is a tunable placeholder)."
+  notes: "The qualitative list is verified in the primary text; every number used to operationalise it is a heuristic."
+
+- id: rbi_kyc_third_party_cheque_then_cash
+  title: "Third-party cheques / drafts credited, followed by large cash withdrawals - for CA review"
+  kind: statutory
+  threshold: {}
+  unit: n/a
+  window: tool default 7 days
+  channel_filter: [CHQ, CASH]
+  direction: BOTH
+  source_law: "RBI MD-KYC para 36"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Implemented as heur_cheque_credit_then_cash_out."
+  notes: "Qualitative only in the Direction."
+
+- id: rbi_kyc_shell_company_pattern
+  title: "Many cheque books / many small (mostly cash) deposits across the country / many cheques of similar amounts-dates - report to RBI/FIU-IND"
+  kind: statutory
+  threshold: {}
+  unit: n/a
+  window: judgement
+  channel_filter: [CASH, CHQ]
+  direction: BOTH
+  source_law: "RBI MD-KYC para 37 Explanation (shell-company accounts)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Implemented as heur_many_small_cash_deposits (needs branch/city in narration) and heur_similar_amount_cheques."
+  notes: "Qualitative."
+
+- id: rbi_kyc_dd_remittance_50k_not_cash
+  title: "Remittance by DD/MT/TT/NEFT/IMPS or traveller's cheque of ₹50,000 or more must be by debit to account / cheque, not cash"
+  kind: statutory
+  threshold: {amount: 50000, operator: ">="}
+  unit: INR
+  window: single transaction
+  channel_filter: [CASH]
+  direction: DEBIT
+  source_law: "RBI MD-KYC para 65 (Issue and Payment of Demand Drafts etc.)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Rows with narration indicating DD/pay order/banker's cheque purchase issued against cash (narration text such as 'DD ISSUE CASH') with amount >= 50,000. Rare on account statements."
+  notes: "Text read: remittance 'for value of rupees fifty thousand and above shall be effected by debit to the customer's account or against cheques' - line was truncated in extraction; the 50,000 figure and the 'not cash' sense are verified, exact closing words should be re-read by the CA."
+
+- id: rbi_kyc_pan_form60_rule114b
+  title: "PAN (or Form 60 if no PAN) required for transactions listed in Income-tax Rule 114B"
+  kind: statutory
+  threshold: {see: it_rule114b_pan_quoting}
+  unit: n/a
+  window: n/a
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "RBI MD-KYC para 66 (Quoting of PAN) referencing Income Tax Rule 114B; para 16/39 (PAN or Form 60 for customers)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "See it_rule114b_pan_quoting. The KYC Direction itself contains no separate rupee figure for PAN quoting (verified by search of the full text)."
+  notes: "The Direction defers to Rule 114B 'as amended from time to time'."
+
+- id: rbi_kyc_risk_review_6m
+  title: "Risk categorisation reviewed at least once in six months; periodic KYC update 2/8/10 years (high/medium/low)"
+  kind: statutory
+  threshold: {risk_review_months: 6, kyc_update_years: {high: 2, medium: 8, low: 10}}
+  unit: months / years
+  window: n/a
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "RBI MD-KYC paras 37, 38 (updated 14-Aug-2025; low-risk individuals: transactions allowed and KYC update permitted within one year of falling due or up to 30-Jun-2026, whichever is later)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Not detectable from statement. Context for the CA when the account is high-risk."
+  notes: "Recent change: the 30-Jun-2026 relaxation for low-risk customers (inserted by the 2025 updates) is now in the past as of today (2026-12-22)."
+
+# =====================  C. Income-tax (1961 Act -> Income-tax Act 2025 from 1-Apr-2026)  =====================
+# Income-tax Act 2025 s.1(3): comes into force 1-Apr-2026. Tax years earlier than 2026-27 remain governed by the 1961 Act.
+
+- id: it_269st_cash_receipt_2l
+  title: "Cash receipt of ₹2 lakh or more (day aggregate / single transaction / one event) - for CA review"
+  kind: statutory
+  threshold: {amount: 200000, operator: ">="}
+  unit: INR
+  window: aggregate from one person in a day; or single transaction; or transactions relating to one event or occasion
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "Income-tax Act 1961 s.269ST (penalty s.271DA) -> Income-tax Act 2025 s.186 (penalty s.451 per secondary source, not checked)"
+  source_url: "https://egazette.gov.in/WriteReadData/2025/265620.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Sum CASH credits per account per calendar day; flag if day total >= 200,000 or any single CASH credit >= 200,000. Exempt receivers (Government, banks, post-office savings bank, co-operative banks) - skip if account holder is tagged exempt. The section restricts the RECEIVER; a cash deposit into one's own account is not itself a 'receipt from a person', so the flag means 'possible cash receipts - check source / invoices'."
+  notes: "s.186(1) text read in the 2025 Act as enacted: 'No person shall receive an amount of ₹200000 or more'. 1961 s.269ST page returned HTTP 403 so the 1961 wording was not read directly; official-site snippets and secondary sources agree on ₹2 lakh. Threshold unchanged by renumbering."
+
+- id: it_269ss_loan_deposit_cash_20k
+  title: "Loan / deposit / specified sum taken or accepted in cash, ₹20,000 or more - for CA review"
+  kind: statutory
+  threshold: {amount: 20000, operator: ">="}
+  unit: INR
+  window: amount, or aggregate with previous unpaid loans/deposits from the same person
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "Income-tax Act 1961 s.269SS (penalty s.271D) -> Income-tax Act 2025 s.185 (₹2,00,000 for PACS/ primary co-op agri banks and their members, s.185(4))"
+  source_url: "https://egazette.gov.in/WriteReadData/2025/265620.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Statement cannot show the purpose of a cash credit. Flag CASH credits >= 20,000 only when narration or case metadata suggests loan/deposit/advance (keywords: loan, advance, deposit, 'borrow', 'hand loan', 'chit'), or when the counterparty is a known lender. Otherwise show as low-priority info."
+  notes: "s.185(1) text read in the 2025 Act ('₹ 20000 or more'). Exempt: Government, banks, post office savings bank, co-operative banks, notified entities, and where both parties have only agricultural income (s.185(2),(3))."
+
+- id: it_269t_loan_repay_cash_20k
+  title: "Repayment of loan / deposit / advance in cash, ₹20,000 or more - for CA review"
+  kind: statutory
+  threshold: {amount: 20000, operator: ">="}
+  unit: INR
+  window: amount, or aggregate loans/deposits held on repayment date
+  channel_filter: [CASH]
+  direction: DEBIT
+  source_law: "Income-tax Act 1961 s.269T (penalty s.271E) -> Income-tax Act 2025 s.188"
+  source_url: "https://egazette.gov.in/WriteReadData/2025/265620.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "CASH debit >= 20,000 with loan/deposit-repayment narration keywords. Same limitations as it_269ss_loan_deposit_cash_20k."
+  notes: "s.188(1) text read in the 2025 Act (repayment other than by account payee cheque/draft/ECS where amount is '₹ 20000 or more')."
+
+- id: it_40a3_cash_expense_10k
+  title: "Cash payment to one person above ₹10,000 in a day (₹35,000 for goods-carriage hire) - disallowance risk, for CA review"
+  kind: statutory
+  threshold: {amount: 10000, operator: ">", transporters_amount: 35000}
+  unit: INR
+  window: aggregate payments to one person in a day
+  channel_filter: [CASH, CHQ]
+  direction: DEBIT
+  source_law: "Income-tax Act 1961 s.40A(3), 40A(3A) -> Income-tax Act 2025 s.36(4)-(6) (read 'specified banking or online mode'; ₹35,000 for plying, hiring or leasing goods carriages); exceptions by Rules (Rule 6DD 1962)"
+  source_url: "https://egazette.gov.in/WriteReadData/2025/265620.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "For business accounts: group DEBIT rows by account + day + counterparty where channel is CASH or a bearer/'self' cheque; flag if day total > 10,000 (or > 35,000 if the CA tags the payee as transport). A statement usually shows only 'cash withdrawal' (no payee), so flag the cash withdrawals as 'possible cash expenditure' and ask the CA to match to ledgers."
+  notes: "2025 Act text read: payments 'exceeds ₹10000 and is not made through specified banking or online mode'; s.36(6) '₹35000' for goods carriages. Section numbering 36 deduced from the text order (heading page not matched); 1961 s.40A(3) wording not read (403). Applies to the PAYER's business deduction, not an offence."
+
+- id: it_194n_cash_withdrawal_tds_1cr
+  title: "Cash withdrawals above ₹1 crore in a year from one bank (TDS 2% duty on the bank) - for CA review"
+  kind: statutory
+  threshold: {amount: 10000000, operator: ">", co_operative_recipient_amount: 30000000}
+  unit: INR
+  window: financial / tax year, across all accounts with the same bank
+  channel_filter: [CASH, ATM]
+  direction: DEBIT
+  source_law: "Income-tax Act 1961 s.194N -> Income-tax Act 2025 s.393 (Table, Sl.No. 5: 2% on cash paid by a banking company / co-operative bank / post office; threshold ₹1 crore, ₹3 crore for co-operative-society recipients)"
+  source_url: "https://egazette.gov.in/WriteReadData/2025/265620.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Sum CASH+ATM debits per account per Indian financial year (1-Apr to 31-Mar); flag when > 10,000,000. The statute is per payer-bank across all accounts, so a single statement is a lower bound."
+  notes: "The ₹1 crore (and ₹3 crore for co-operative society recipients) figures were read in the 2025 Act Table. The 1961 rule additionally taxed 2% above ₹20 lakh and 5% above ₹1 crore for persons who had not filed returns - see it_194n_nonfiler_20l (unverified)."
+
+- id: it_194n_nonfiler_20l
+  title: "Cash withdrawals above ₹20 lakh by a person who has not filed returns (higher TDS)"
+  kind: statutory
+  threshold: {amount: 2000000, operator: ">"}
+  unit: INR
+  window: financial year
+  channel_filter: [CASH, ATM]
+  direction: DEBIT
+  source_law: "Income-tax Act 1961 s.194N first proviso (as inserted by Finance Act 2020); 2025-Act equivalent not located"
+  source_url: "https://www.incometaxindia.gov.in/w/section-194n"
+  accessed: 2026-12-22
+  verification: unverified
+  detect: "If CA tags the holder as a non-filer: CASH+ATM debits per FY > 2,000,000 (5% band above 10,000,000)."
+  notes: "Reason unverified: incometaxindia.gov.in blocked automated access (403) and the 2025 Act Table (s.393 Sl.5) text read did not show a separate non-filer band; it may be handled via a different provision or removed. Needs manual check by the CA."
+
+- id: it_68_unexplained_credit
+  title: "Credit in books with no satisfactory explanation of nature/source (deemed income) - for CA review"
+  kind: statutory
+  threshold: {}
+  unit: n/a
+  window: tax year
+  channel_filter: [ANY]
+  direction: CREDIT
+  source_law: "Income-tax Act 1961 s.68 -> Income-tax Act 2025 s.102 (s.103 = unexplained investment = old s.69; s.104 unexplained asset = old s.69A; s.105 unexplained expenditure = old s.69C)"
+  source_url: "https://egazette.gov.in/WriteReadData/2025/265620.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "No threshold. Operationalised via heuristics: CREDIT rows with no identifiable counterparty, round-sum cash credits, credits from unrelated individuals, credits not matched to declared income. Output list 'credits needing source explanation' sorted by amount."
+  notes: "s.102(1) text read (sum credited in books where assessee offers no/unsatisfactory explanation). Mapping 69->103, 69A->104, 69C->105: s.103 text (unrecorded investment) and s.104/105 opening lines seen; the 1961 correspondences 69A/69C are inferred from content, treat as to-be-confirmed."
+
+- id: it_rule114b_pan_quoting
+  title: "PAN quoting: cash deposit with a bank above ₹50,000 in a day; time deposit; DD purchase etc."
+  kind: statutory
+  threshold: {cash_deposit_per_day: 50000, operator: ">", time_deposit_per_day: 50000, time_deposit_per_fy: 500000, aggregate_cash_deposits_or_withdrawals_per_fy_for_pan_aadhaar: 2000000}
+  unit: INR
+  window: day / financial year
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "Income-tax Rules 1962 Rule 114B (read with s.139A) -> Income-tax Rules 2026 Rule 159 (per secondary source) "
+  source_url: "https://taxguru.in/income-tax/amendment-rules-quoting-pan-transactions-rules-114b-114e.html"
+  accessed: 2026-12-22
+  verification: unverified
+  detect: "CASH credit per account per day > 50,000 -> 'PAN should have been quoted'; also cumulative CASH deposits or withdrawals per FY >= 2,000,000 (₹20 lakh; 2022 amendment, recalled not confirmed). Use only if CA wants PAN-compliance checking."
+  notes: "Reason unverified: Rules text on incometaxindia.gov.in blocked (403); figures are from a secondary article (taxguru). The ₹20 lakh aggregate PAN/Aadhaar band was NOT in any source fetched and is from memory. The RBI Direction confirms Rule 114B exists and applies to banks (verified) but gives no figure. Renumbering to Rule 159 and new thresholds not confirmed in any primary text."
+
+- id: it_rule114e_sft_cash_10l
+  title: "SFT (Form 61A): cash deposits ₹10 lakh+ in savings accounts / ₹50 lakh+ in current accounts per financial year"
+  kind: statutory
+  threshold: {savings_cash_deposits_per_fy: 1000000, current_cash_deposits_or_withdrawals_per_fy: 5000000, operator: ">="}
+  unit: INR
+  window: financial year, across all accounts of the person in the bank
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "Income-tax Rules 1962 Rule 114E / Form 61A (statement due 31 May after FY) under s.285BA -> Income-tax Act 2025 s.508 (statement of financial transactions; obligation verified, thresholds are in Rules) / Income-tax Rules 2026 Rule 237 + Form 165 (per secondary source)"
+  source_url: "https://taxguru.in/income-tax/amendment-rules-quoting-pan-transactions-rules-114b-114e.html"
+  accessed: 2026-12-22
+  verification: unverified
+  detect: "Sum CASH credits per account per Indian FY; flag >= 1,000,000 (savings) or >= 5,000,000 (current; deposits OR withdrawals). Account type must be supplied as case metadata."
+  notes: "Reason unverified: Rule text not readable on incometaxindia.gov.in (403). The existence of the SFT obligation in the 2025 Act (statement of 'specified financial transaction', thresholds 'as prescribed') WAS read; the rupee figures come from a secondary article. One 2026 secondary source claims a ₹10 lakh (with PAN) / ₹5 lakh (without PAN) split under the new rules - unconfirmed."
+
+# =====================  D. FIU-IND / typology heuristics (tunable placeholders; NOT statutory)  =====================
+# Source for the categories: FIU-IND STR Trend Analysis Report 2010 ("Types of suspicion reported in STRs")
+# plus RBI MD-KYC paras 36-37. Numeric cut-offs are the tool's own defaults for the CA to tune.
+
+- id: heur_structuring_below_threshold
+  title: "Repeated cash amounts just below a reporting/PAN threshold - for CA review"
+  kind: heuristic
+  threshold: {bands: [50000, 200000, 1000000], below_pct: 10, min_count: 3, window_days: 30}
+  unit: INR / percent / count / days
+  window: rolling 30 days
+  channel_filter: [CASH]
+  direction: BOTH
+  source_law: "FIU-IND STR Trend Analysis Report 2010 ('Multiple transactions of value just under the reporting threshold amount in an apparent attempt to avoid reporting'); RBI MD-KYC para 14 (structuring below ₹50,000)"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "For each band B, count CASH rows with 0.90*B <= amount < B inside any rolling 30-day window; flag when count >= min_count. Also flag when the sum of several sub-threshold cash rows within 1-3 days crosses B."
+  notes: "Category wording verified in FIU-IND report; bands/percent/count are heuristic placeholders. Do not call this 'structuring' in output; say 'pattern consistent with amounts just under a threshold - for CA review'."
+
+- id: heur_same_day_split_cash
+  title: "Cash deposits split across several rows on the same day / adjacent days that together cross a statutory threshold"
+  kind: heuristic
+  threshold: {thresholds: [50000, 200000, 1000000], max_gap_days: 1, min_rows: 2}
+  unit: INR
+  window: 1-3 days
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "FIU-IND STR categories; links to s.269ST (day aggregate) and PML Rule 3(1)(B)"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Group CASH credits by account and day (and day+1); sum; flag if sum >= threshold and no single row >= threshold."
+  notes: "Heuristic parameters. Category verified."
+
+- id: heur_round_amounts
+  title: "High share of round-figure transactions - for CA review"
+  kind: heuristic
+  threshold: {round_multiple: [1000, 10000, 100000], min_amount: 10000, share_of_rows_pct: 40, min_rows: 5}
+  unit: INR / percent
+  window: statement period (and per counterparty)
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "Typology (common AML red flag; FIU-IND/IBA indicator lists are not publicly retrievable - see ca_rules.md)"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: unverified
+  detect: "Fraction of rows with amount % 10,000 == 0 and amount >= 10,000, overall and per counterparty; flag if above share_of_rows_pct and rows >= min_rows."
+  notes: "Reason unverified: the FIU-IND/IBA red-flag indicator documents themselves are not publicly downloadable; round amounts are widely cited in secondary guidance only. Pure heuristic."
+
+- id: heur_rapid_in_out
+  title: "Funds received and moved out quickly (rapid movement / pass-through) - for CA review"
+  kind: heuristic
+  threshold: {out_in_pct: 80, within_hours: 48, min_amount: 100000}
+  unit: percent / hours / INR
+  window: rolling 48 hours per credit
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "FIU-IND STR categories: 'Unexplained transfers between multiple accounts'; 'Activity in accounts inconsistent with expected'; RBI MD-KYC para 36 (turnover vs balance)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "For each CREDIT >= min_amount, sum DEBITS within the next within_hours (FIFO matching against the balance); flag if >= out_in_pct of the credit left the account in that window. Report the matched debit rows."
+  notes: "Categories verified; numbers are placeholders."
+
+- id: heur_pass_through_account
+  title: "Account used mainly as a conduit: high turnover, low closing/average balance"
+  kind: heuristic
+  threshold: {turnover_to_avg_balance: 10, retained_pct_max: 5, min_total_credits: 500000}
+  unit: ratio / percent / INR
+  window: calendar month and full statement
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "RBI MD-KYC para 36 ('High account turnover inconsistent with the size of the balance maintained')"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "turnover = sum(credits)+sum(debits); avg_balance = mean of daily closing balance; flag if turnover/avg_balance >= threshold, or if (opening - closing)/total_credits is within retained_pct_max."
+  notes: "Qualitative rule verified; ratios are placeholders. Replaces heur_turnover_to_balance referenced above (same rule)."
+
+- id: heur_turnover_to_balance
+  title: "Monthly turnover far larger than average balance"
+  kind: heuristic
+  threshold: {ratio: 10}
+  unit: ratio
+  window: calendar month
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "RBI MD-KYC para 36"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Per month: (sum credits + sum debits) / average daily balance. Flag when ratio >= threshold. Alias of heur_pass_through_account's first test; keep one implementation."
+  notes: "Placeholder ratio."
+
+- id: heur_dormant_revival
+  title: "Account dormant for a long period then sudden large activity - for CA review"
+  kind: heuristic
+  threshold: {dormant_days: 180, revival_amount: 100000, revival_window_days: 30}
+  unit: days / INR
+  window: gap between consecutive transactions
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "FIU-IND STR Trend Analysis Report 2010: 'Unexplained activity in dormant accounts'"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Find gaps >= dormant_days between consecutive rows (interest/charges credits ignored); flag if total turnover in revival_window_days after the gap >= revival_amount."
+  notes: "Category verified; the 180-day gap is a placeholder (RBI's own 'inoperative' definitions are 12/24 months and were not used)."
+
+- id: heur_many_to_one
+  title: "Many different counterparties paying into one account in a short period (fan-in)"
+  kind: heuristic
+  threshold: {min_counterparties: 10, window_days: 7, min_total: 100000, max_single_pct_of_total: 30}
+  unit: count / days / INR
+  window: rolling 7 days
+  channel_filter: [UPI, IMPS, NEFT, CASH, CHQ]
+  direction: CREDIT
+  source_law: "Typology: FIU-IND 'Multiple accounts ... unexplained transfers'; RBI MD-KYC para 37 Explanation (multiple small deposits across the country in one account)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Count distinct counterparties among CREDIT rows in a rolling window; flag if >= min_counterparties and total >= min_total; optionally then check heur_rapid_in_out."
+  notes: "Typology verified qualitatively; all numbers placeholders. Needs reliable counterparty extraction from narration."
+
+- id: heur_one_to_many
+  title: "One account paying many different beneficiaries in a short period (fan-out)"
+  kind: heuristic
+  threshold: {min_counterparties: 10, window_days: 7, min_total: 100000}
+  unit: count / days / INR
+  window: rolling 7 days
+  channel_filter: [UPI, IMPS, NEFT, RTGS, CHQ]
+  direction: DEBIT
+  source_law: "Typology (layering/distribution); FIU-IND 'Unexplained transfers between multiple accounts'"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Mirror of heur_many_to_one on DEBIT rows; especially after a large credit."
+  notes: "Placeholders."
+
+- id: heur_cash_intensive
+  title: "Cash forms a large share of credits (or debits) - check against declared business"
+  kind: heuristic
+  threshold: {cash_share_of_credits_pct: 50, min_total_credits: 500000}
+  unit: percent / INR
+  window: calendar month and statement
+  channel_filter: [CASH]
+  direction: BOTH
+  source_law: "FIU-IND STR categories ('Unexplained activity in account inconsistent with what would be expected from declared business'; 'Cash deposits in a bank account at multiple locations')"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "cash_credits / total_credits per month; flag if >= threshold."
+  notes: "Category verified; percentage placeholder."
+
+- id: heur_many_small_cash_deposits
+  title: "Many small cash deposits at multiple locations/branches (needs branch info)"
+  kind: heuristic
+  threshold: {min_deposits: 10, max_each: 50000, window_days: 7, min_distinct_locations: 3}
+  unit: count / INR / days
+  window: rolling 7 days
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "FIU-IND STR categories ('Cash deposits in a bank account at multiple locations'); RBI MD-KYC para 37 Explanation"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "CASH credits with branch/city/CDM id parsed from narration; count distinct locations."
+  notes: "Many statements do not show branch of deposit; the rule is inactive when no location can be parsed."
+
+- id: heur_cheque_credit_then_cash_out
+  title: "Cheque/draft credits followed by large cash withdrawals"
+  kind: heuristic
+  threshold: {min_cheque_credit: 100000, cash_out_pct: 70, within_days: 7}
+  unit: INR / percent / days
+  window: 7 days
+  channel_filter: [CHQ, CASH]
+  direction: BOTH
+  source_law: "RBI MD-KYC para 36 ('Deposit of third-party cheques, drafts, etc. ... followed by cash withdrawals for large amounts')"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Cheque/DD credit >= min_cheque_credit, then CASH/ATM debits within within_days summing >= cash_out_pct of it."
+  notes: "Qualitative rule verified. Statement cannot tell 'third-party' from own cheque; counterparty names help."
+
+- id: heur_similar_amount_cheques
+  title: "Many cheques of similar amounts / dates (possible cheque discounting or circulation)"
+  kind: heuristic
+  threshold: {min_cheques: 5, amount_tolerance_pct: 2, window_days: 10}
+  unit: count / percent / days
+  window: rolling 10 days
+  channel_filter: [CHQ]
+  direction: BOTH
+  source_law: "RBI MD-KYC para 37 Explanation ('a large number of cheques are issued bearing similar amounts/dates')"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Cluster CHQ rows whose amounts agree within tolerance and fall inside the window; flag clusters >= min_cheques; use sequential cheque numbers when available."
+  notes: "Cheque-heavy case only (user priority: low)."
+
+- id: heur_unusual_spike_vs_history
+  title: "Single transaction or month far above the account's own history"
+  kind: heuristic
+  threshold: {multiple_of_median_monthly_turnover: 5, min_amount: 100000, min_history_months: 3}
+  unit: multiple / INR / months
+  window: month / row
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "FIU-IND STR categories ('Unexplained large value transaction inconsistent with the client's apparent financial standing')"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Compare each month's turnover and each large row with median/MAD of earlier months. Needs >= min_history_months."
+  notes: "Category verified; multiples placeholders."
+
+- id: heur_profile_mismatch
+  title: "Activity inconsistent with declared income / occupation (needs profile input)"
+  kind: heuristic
+  threshold: {annual_credits_to_declared_income: 2}
+  unit: ratio
+  window: financial year
+  channel_filter: [ANY]
+  direction: CREDIT
+  source_law: "FIU-IND STR categories; RBI MD-KYC para 35 (transactions consistent with knowledge of customer, business and risk profile, source of funds)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Requires case metadata (declared income or ITR turnover). Compare non-transfer credits per FY to declared figure."
+  notes: "Para 35 wording read in the RBI text. Ratio placeholder."
+
+- id: heur_third_party_credits_cash
+  title: "Cash deposits by third parties / outstation depositors (narration shows depositor name different from account holder)"
+  kind: heuristic
+  threshold: {min_amount: 50000}
+  unit: INR
+  window: single transaction
+  channel_filter: [CASH]
+  direction: CREDIT
+  source_law: "Typology; RBI MD-KYC para 36"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: unverified
+  detect: "Parse depositor name from narration (CDM / 'CASH DEP BY ...'); flag where it does not match the account holder."
+  notes: "Reason unverified: 'third party cash deposit' is not an enumerated item in the RBI text read (only third-party CHEQUES are); retained as common bank practice. Many banks print no depositor name."
+
+- id: heur_circular_flow
+  title: "Funds returning to origin through intermediaries (circular / round-trip) - for CA review"
+  kind: heuristic
+  threshold: {max_hops: 4, max_days: 30, return_pct_min: 80}
+  unit: hops / days / percent
+  window: 30 days, across accounts in the case
+  channel_filter: [NEFT, RTGS, IMPS, UPI, CHQ, INTERNAL]
+  direction: BOTH
+  source_law: "Typology (round-tripping / layering); FIU-IND category 'Unexplained transfers between multiple accounts with no rationale'"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Build directed graph of accounts/counterparties from all uploaded statements; search cycles of length <= max_hops where the amount returning to the origin >= return_pct_min of the amount leaving within max_days."
+  notes: "Category verified; parameters placeholders. Name-matching across statements is the main accuracy risk."
+
+- id: heur_layering_chain
+  title: "Chain of rapid onward transfers across 3+ accounts with similar amounts (layering)"
+  kind: heuristic
+  threshold: {min_hops: 3, hop_delay_hours_max: 48, amount_retained_pct_min: 85}
+  unit: hops / hours / percent
+  window: per chain
+  channel_filter: [NEFT, RTGS, IMPS, UPI, INTERNAL]
+  direction: BOTH
+  source_law: "Typology; FIU-IND STR categories"
+  source_url: "https://fiuindia.gov.in/pdfs/downloads/STR%20Trend%20Analysis%20Report%20Final.pdf"
+  accessed: 2026-12-22
+  verification: unverified
+  detect: "Follow each outgoing transfer to a counterparty that is itself one of the case accounts; link the matching credit; extend while delay and amount tests hold; report chain depth."
+  notes: "Reason unverified: 'layering' appears as a general concept in FATF/FIU material, but no numeric or enumerated Indian primary source was read. Pure heuristic."
+
+- id: heur_smurfing_mules
+  title: "Many small inbound transfers followed by immediate bulk withdrawal (money-mule pattern)"
+  kind: heuristic
+  threshold: {min_inbound: 10, max_each: 25000, window_days: 3, out_pct: 90}
+  unit: count / INR / days / percent
+  window: 3 days
+  channel_filter: [UPI, IMPS, NEFT, CASH, ATM]
+  direction: BOTH
+  source_law: "Typology; RBI MD-KYC para 59 'Operation of Bank Accounts & Money Mules'"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Combination of heur_many_to_one and heur_rapid_in_out with small per-row amounts."
+  notes: "The Direction has a paragraph headed 'Operation of Bank Accounts & Money Mules' (heading seen; body not analysed in detail); numbers placeholders."
+
+- id: heur_high_risk_geography_wire
+  title: "Wire/remittance to or from FATF high-risk or monitored jurisdictions (needs country list)"
+  kind: heuristic
+  threshold: {}
+  unit: n/a
+  window: single transaction
+  channel_filter: [WIRE]
+  direction: BOTH
+  source_law: "RBI MD-KYC para 54 (jurisdictions that do not or insufficiently apply FATF Recommendations)"
+  source_url: "https://www.rbi.org.in/Scripts/BS_ViewMasDirections.aspx?id=11566"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Match narration/country codes against a user-maintained list of jurisdictions (list changes each FATF plenary - keep it in config with its own access date)."
+  notes: "Para heading read; the list itself is external and changing."
+
+- id: dq_balance_reconciliation_break
+  title: "Statement reconciliation break: opening + credits - debits != closing (or running balance jump)"
+  kind: heuristic
+  threshold: {tolerance_inr: 0.01}
+  unit: INR
+  window: per statement and per row
+  channel_filter: [ANY]
+  direction: BOTH
+  source_law: "Tool integrity check (not legal). Supports evidence quality principles of ICAI FAIS 320 (evidence and documentation)."
+  source_url: "https://www.icai.org/post/daab-exposure-drafts-of-guidance-notes-fais"
+  accessed: 2026-12-22
+  verification: unverified
+  detect: "Running check on each row: prev_balance + credit - debit == balance (allowing tolerance); statement-level: opening + sum(credits) - sum(debits) == closing. Show every break in the UI; never repair silently."
+  notes: "Not a legal rule. 'unverified' only because FAIS 320 wording was not read from the standard itself (only titles from ICAI pages)."
+
+- id: heur_cash_expense_possible_40a3
+  title: "Day total of cash withdrawals above ₹10,000 in a business account (possible cash expenditure to match with ledgers)"
+  kind: heuristic
+  threshold: {day_total: 10000}
+  unit: INR
+  window: day
+  channel_filter: [CASH, ATM]
+  direction: DEBIT
+  source_law: "Operationalises it_40a3_cash_expense_10k"
+  source_url: "https://egazette.gov.in/WriteReadData/2025/265620.pdf"
+  accessed: 2026-12-22
+  verification: verified
+  detect: "Day total of CASH/ATM debits > 10,000. Low priority; very noisy for personal accounts - enable only for business accounts."
+  notes: "Operational derivative; underlying figure verified in ITA 2025 s.36(4)."

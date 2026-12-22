@@ -1,0 +1,16 @@
+# Sensitive data — never commit
+samples/
+output/
+debug/
+ground_truth/
+models/
+wheels/
+logs/
+*.log
+
+# Environment / build
+.venv/
+.venv-offline-test/
+__pycache__/
+*.pyc
+.pytest_cache/

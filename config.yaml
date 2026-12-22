@@ -1,0 +1,285 @@
+# Stage 1 — all pipeline parameters. Change values here, not in code.
+# Thresholds marked "placeholder" must be tuned on real samples.
+
+paths:
+  # NO fixed locations: the user gives the input and output folder on the web page, on the command line
+  # (--input / --output) or when asked in the terminal. null = ask. Set a full path only to have a default on ONE machine.
+  # Everything of a case goes into the output folder (results, doc_index.csv, uploads, case inputs + CA decisions,
+  # archive). It must be OUTSIDE the project folder. Logs stay in the project (IDs, counts, codes only - no content).
+  input_dir: null
+  output_dir: null
+  uploads_dir: null             # null = <output folder>/uploads
+  log_dir: logs
+  models_dir: models
+
+debug:
+  # Debug images show document CONTENT. Default OFF (client installs). Turn on only in a tuning config.
+  enabled: false
+  dir: null                     # REQUIRED when enabled: a folder on the ENCRYPTED disk. Not set -> refuse to start.
+  keep_days: 7                  # retention; delete older folders with: python tools/cleanup_debug.py
+
+logging:
+  level: INFO
+  third_party_level: WARNING    # caps ppocr/paddle loggers; they can print recognized text at DEBUG
+
+input:
+  # Extensions are only compared with the real content type: a mismatch is a WARNING, never a rejection.
+  image_extensions: [".jpg", ".jpeg", ".png", ".tif", ".tiff"]
+  pdf_extensions: [".pdf"]
+  excel_extensions: [".xlsx", ".xlsm", ".xls"]
+  csv_extensions: [".csv", ".tsv"]   # CSV/TSV is detected by CONTENT (text + consistent delimiter); name is only compared
+  max_file_mb: 50               # larger -> needs_review (file_too_large), not opened (safety limit)
+  max_unzipped_mb: 300          # xlsx is a zip: total uncompressed size limit (zip-bomb guard)
+  max_zip_members: 20000
+  max_image_pixels: 120000000   # per image frame (decompression-bomb guard), ~120 MP
+  max_tiff_frames: 200
+  doc_id_hex_chars: 16          # doc_id = "doc_" + first N hex chars of SHA256(file bytes)
+  doc_index_file: null          # null = <output folder>/doc_index.csv: doc_id -> file name table (gitignored, may contain customer names)
+  dpi:                          # image DPI metadata is reported, never trusted blindly
+    untrusted_values: [72, 96]  # common software defaults, not a real scan resolution
+    min_plausible: 100
+    max_plausible: 1200
+    min_page_mm: 50             # implied physical size (pixels / dpi) must look like a document
+    max_page_mm: 500
+
+pdf_limits:                     # PDFs are untrusted input
+  max_pages: 300                # more pages -> status "unreadable"
+  page_timeout_s: 30            # per page (text-layer analysis + rendering), runs in a worker process
+  open_timeout_s: 60            # opening / repairing the whole PDF (each repair attempt)
+  use_worker_process: true      # isolate page work so a hostile page can be killed on timeout
+
+excel_limits:                   # workbooks are untrusted input (zip limits are in input:)
+  max_sheets: 200
+  max_rows_per_sheet: 200000
+  max_cols_per_sheet: 2000
+  max_cells: 2000000            # non-empty cells, whole workbook
+  timeout_s: 120                # whole workbook, worker process killed on timeout
+  use_worker_process: true
+
+csv_limits:                     # CSV / TSV statements are untrusted input (placeholders)
+  max_rows: 200000
+  max_cols: 200
+  max_cell_chars: 5000          # longer cell -> needs_review (csv_cell_too_long)
+
+pdf:                            # step 0: per-page text-layer check (stage1/pdf_text.py)
+  min_chars: 30                 # fewer non-space characters -> needs_ocr (empty page)
+  min_printable_ratio: 0.95     # share of printable characters (any script)
+  max_replacement_ratio: 0.01   # U+FFFD and private-use characters
+  max_cid_ratio: 0.01           # "(cid:NN)" glyph codes
+  max_symbol_run: 6             # a run of more than this many symbol characters counts as garbage
+  max_symbol_run_ratio: 0.05    # share of characters inside such runs
+  max_short_word_ratio: 0.5     # share of 1-character tokens (letters split apart)
+  min_wordlike_ratio: 0.6       # tokens made of letters (ANY script) / digits / usual punctuation
+  min_text_area_ratio: 0.05     # text bbox union must cover >= 5% of the page, else "text only in margin"
+  max_image_cover_ratio: 0.5    # images covering more than this share of the page -> scanned page
+  min_cleanliness: 0.8          # combined score below this -> needs_ocr
+  trust_text_over_scan: false   # true: page whose ONLY reason is image_covers_page uses its text layer...
+  trust_text_min_cleanliness: 0.95   # ...if cleanliness >= this. Pages that use it are logged.
+  trust_sparse_text: true       # 2026-12-22: page whose ONLY reason is text_only_in_margin, with NO image on it, clean text
+                                # (>= trust_text_min_cleanliness) and >= trust_sparse_min_chars uses its text layer (flag
+                                # text_layer_sparse_page). Fixes short last statement pages sent to OCR (rows got merged).
+  trust_sparse_min_chars: 150   # a footer/page-number-only page stays needs_ocr
+  trust_sparse_max_image_ratio: 0.01
+  legacy_font_patterns:         # pre-Unicode Indic fonts (glyphs under Latin code points) -> always OCR
+    - krutidev                  # matching: case-insensitive, spaces/hyphens/underscores ignored, subset prefix dropped
+    - kritidev
+    - chanakya
+    - devlys
+    - walkmanchanakya
+    - shivaji
+    - akruti
+    - shreedev
+    - agra
+    - shreetel                  # Telugu legacy families below: to be confirmed on real samples
+    - tlttelugu
+    - eenadu
+    - vaartha
+  render_dpi: 300               # DPI when a page must be rasterized for OCR
+
+quality:                        # quality gate (all thresholds are placeholders, tune on samples)
+  # measured on the ORIGINAL image
+  min_short_side_px: 1000       # resolution (pixel size)
+  min_effective_dpi: 200        # only when DPI is known (scanner metadata / PDF embedded image)
+  brightness_min: 60            # original mean gray level
+  brightness_max: 220
+  # blur: variance of Laplacian on a COPY of the original, resized to a fixed working size,
+  # before any enhancement step (score depends on image size)
+  blur_working_long_side_px: 1600
+  # contrast of the MEASUREMENT COPY only is normalised before scoring (the original and every later step
+  # are never changed): linear stretch of the given percentiles to 0..255, gain capped, and skipped when the
+  # copy has almost no contrast (a blank/noisy page would otherwise have its noise amplified)
+  blur_normalize_contrast: true
+  blur_contrast_percentiles: [1, 99]
+  blur_max_gain: 8.0
+  blur_min_range: 20
+  min_laplacian_var: 100.0      # placeholder; score scale is that of the normalised copy
+  # recorded again AFTER preprocessing (reported only, not gated)
+  record_brightness_after: true
+
+resize:                         # step 1 (all values below are placeholders until tuned on real samples)
+  target_dpi: 300
+  assumed_photo_dpi: 300        # used when DPI is missing/untrusted and no embedded/render DPI is known
+  tolerance: 0.1                # no resize when |scale - 1| <= this
+  max_upscale: 2.0              # never enlarge more than this (upscaling invents no detail)
+  max_long_side_px: 6000
+
+perspective:                    # step 2
+  enabled: true
+  min_area_ratio: 0.5           # 4-corner contour must cover >= 50% of image, else skip (logged)
+  max_area_ratio: 0.98          # quad ~= whole image: page edge is the image edge (flat scan) -> skip (logged)
+  detect_long_side_px: 1000     # corners are searched on a downscaled copy
+  canny_low: 50
+  canny_high: 150
+  approx_epsilon: 0.02
+
+illumination:                   # step 3: gray / background, background = blur(closing(gray))
+  close_kernel: 25              # closing removes dark text before estimating the background
+  blur_kernel: 51               # odd; large Gaussian blur = background estimate
+
+denoise:                        # step 4
+  method: nlm                   # nlm | median
+  nlm_h: 10
+  nlm_template_window: 7
+  nlm_search_window: 21
+  median_ksize: 3
+
+clahe:                          # step 5
+  clip_limit: 2.0
+  tile_grid: 8
+
+deskew:                         # step 6: projection-profile search on a downscaled copy
+  max_angle_deg: 15
+  min_angle_deg: 0.1            # don't rotate for smaller angles
+  coarse_step_deg: 0.5
+  fine_step_deg: 0.1
+  detect_long_side_px: 1200
+
+binarize:                       # step 7 (switchable, to compare gray vs binary on real samples)
+  enabled: true
+  window_size: 25               # odd
+  k: 0.2
+
+preprocess:
+  enabled: true                 # false ONLY for evaluation runs (preprocessing off vs on); scans then go to OCR as-is
+
+evaluation:                     # tools/evaluate.py
+  ground_truth_file: ground_truth/ground_truth.csv   # columns file,page,field,value (gitignored folder)
+  target_accuracy: 0.95
+
+tables:                         # three-way comparison, switchable
+  method: compare               # ppstructure | position | pdfplumber | compare (run every applicable method)
+  primary: ppstructure          # OCR pages: which result downstream code reads (falls back to the next that ran)
+  text_layer_primary: pdfplumber_lines_else_position   # text-layer pages (approved 2026-12-21): pdfplumber when its
+                                # ruled-lines result passes min_data_rows, else position grouping
+  drop_empty_rows: true         # rows whose every cell is empty are removed; count kept as empty_rows_dropped
+  position:                     # grouping of OCR / text-layer boxes into rows and columns
+    row_tolerance: 0.6          # same row when vertical centres differ by < this x median box height
+    min_col_gap: 1.2            # new column band when the horizontal gap is >= this x median box height
+    min_rows: 2
+    min_cols: 2
+    max_continuation_rows: 2      # up to N consecutive rows with fewer boxes stay inside a table (wrapped lines)
+    text_layer_boxes: words       # text-layer pages: pdfplumber WORD boxes (lines = PyMuPDF line boxes, old way)
+    column_method: whitespace     # approved 2026-12-21: column lines in vertical whitespace (extents = old way)
+    max_cross_ratio: 0.1          # placeholder: an x-range crossed by <= 10% of a table's rows can still be a gap
+    whitespace_min_gap: 0.6       # placeholder: narrower gaps (x median text height) are word spacing
+  pdfplumber:
+    strategies: [lines, text]   # try ruling lines first, then text alignment
+    min_data_rows: 2            # a strategy whose largest table has fewer data rows (below the header row) does
+                                # not stop the search: the next strategy is tried too; most rows wins if none passes
+    min_cols: 2                 # approved 2026-12-21: also needs a usual column count >= 2 to be accepted
+    timeout_s: 60               # per page, in a worker process
+
+table_diagnostics:              # tools/table_diagnostics.py: REPORT ONLY, these only shape the recommendation line
+  max_words_cut_pct: 2.0        # placeholders, not tuned
+  max_cells_mid_word_pct: 5.0
+  max_multiline_cells_pct: 10.0
+  max_rows_off_mode_pct: 20.0
+
+units:
+  common: pt                    # the ONE common unit; conversion happens only in stage1/units.py
+  # OCR boxes are pixels of the PREPROCESSED image (nominally resize.target_dpi); text-layer boxes are PDF points
+
+ocr:
+  engine: paddleocr
+  network_guard: true           # block + log any network attempt in-process (stage1/netguard.py)
+  allow_model_download: false   # every model dir below must exist; missing dir = hard error, never download
+  device: gpu                   # cpu | gpu. DEFAULT gpu since 2026-12-22; no usable GPU -> CPU + reason. Override per run: --device cpu. gpu needs
+                                # .venv-gpu (requirements-gpu.txt: paddlepaddle-gpu 2.6.2, CUDA 11.8 + cuDNN 8.6)
+  gpu_id: 0                     # which NVIDIA GPU (target: RTX A2000 12 GB)
+  gpu_mem_mb: 4000              # placeholder: initial GPU memory pool for Paddle inference (grows if needed)
+  gpu_fallback_to_cpu: true     # gpu asked but not usable -> CPU + reason code (false = refuse to start)
+  compare_variants: true        # OCR gray AND binary, keep higher mean confidence
+  confidence_threshold: 0.85    # items below -> needs_review (applies to every field, incl. table cells)
+  drop_score: 0.0               # PaddleOCR default 0.5 SILENTLY drops low-confidence text: keep all, mark instead
+  det_limit_side_len: 2560      # PaddleOCR default 960 shrinks a 300-DPI A4 page ~3.6x before detection (placeholder)
+  cpu_threads: 4                # CPU OCR threads (Paddle default 10). Fewer threads = less memory, no starving of other jobs (2026-12-22, after 'could not create a primitive')
+  retry_det_limit_side_len: 960 # OCR engine error on a page -> retry ONCE at this detection size (Paddle default); still failing -> needs_review ocr_engine_error*
+  worker_max_private_mb: 6000   # OCR runs in a worker process; after a document, if the worker holds more than this (MB) a FRESH
+                                # worker continues (Paddle never gives memory back: measured 2026-12-22 ~7.5 GB after page 1,
+                                # +150-200 MB per page -> 21 GB and out-of-memory on a 16 GB laptop). 0 = old in-process mode
+  det_limit_type: max
+  rec_batch_num: 6
+  script_override: null         # force a script for every OCR page (e.g. devanagari); null = per-page rule
+  text_layer_confidence: cleanliness   # text-layer fields carry the page cleanliness score as confidence
+  use_table_structure: true     # PP-Structure for statement tables
+  det_model_dir: models/det      # text DETECTION is script-independent
+  cls_model_dir: models/cls      # 0/180 degree orientation, script-independent
+  default_script: latin          # used when a page's script is unknown (scans before OCR)
+  rec_models:                    # text RECOGNITION model chosen PER SCRIPT. null = not installed yet
+    latin:                       # (pages in that script -> needs_review, reason rec_model_missing)
+      lang: en
+      rec_model_dir: models/rec  # en_PP-OCRv4_rec: Latin letters + digits only
+    devanagari: null             # Hindi etc. - open item, needs approval + download
+    telugu: null                 # open item, needs approval + download
+  table_model_dir: models/table
+  layout_model_dir: models/layout
+  # models downloaded once (2026-12-20) from https://paddleocr.bj.bcebos.com (tools/fetch_models.py)
+  # rec model is ENGLISH ONLY (en_PP-OCRv4_rec)
+
+stage2:                         # transaction records from statement tables (approved 2026-12-22); placeholders marked
+  narration_patterns: rules/narration_patterns.yaml
+  rules_file: rules/transaction_rules.yaml
+  dayfirst_default: true        # Indian statements print day first; ambiguous dates flagged unless the statement proves it
+  header_scan_rows: 8           # rows from the top of a table searched for the header row
+  header_min_roles: 3           # a header row must map >= 3 roles incl. a date and an amount/balance column
+  repeated_header_min_roles: 3
+  max_continuation_rows: 4      # narration lines joined into one transaction (placeholder)
+  inherit_date_when_missing: true   # some banks print the date once per day
+  check_reverse_order: true     # newest-first statements are detected by reconciliation and re-ordered (recorded)
+  confidence_threshold: 0.85    # same as ocr.confidence_threshold
+  # Header synonyms: lowercase, matched after trimming, collapsing whitespace, removing trailing '.' ':' and a
+  # trailing currency note like '(inr)'. Medium confidence. Extensible
+  # (Hindi/Telugu headers can be added to the lists).
+  header_synonyms:
+    date: [date, txn date, tran date, transaction date, trans date, posting date, post date, post dt, txn dt, tran dt, dt, trans. date, transaction dt, entry date]
+    value_date: [value date, value dt, val date, value dt., val dt, vl dt, value]
+    narration: [narration, description, particulars, transaction remarks, remarks, transaction particulars, transaction details, details, narrative, transaction description, trans description, description of transaction, txn description, transaction narration, particular]
+    ref: [chq./ref.no., chq/ref no, chq./ref. no., chq no, chq. no., cheque no, cheque no., cheque number, chq/ref number, ref no, ref no., reference no, reference number, ref/chq no, instrument no, instrument id, cheque/reference no, utr no, transaction id, txn id, tran id, cheque/ref no, chq no./ref no, instr no, instrument number]
+    debit: [debit, debits, debit amount, dr, dr., dr amount, withdrawal, withdrawals, withdrawal amt., withdrawal amt, withdrawal amount, withdrawal(dr), withdrawal (dr), debit(dr), debit (dr), amount debited, paid out, money out, debit amt, debit amt., dr amt, amount (dr)]
+    credit: [credit, credits, credit amount, cr, cr., cr amount, deposit, deposits, deposit amt., deposit amt, deposit amount, deposit(cr), deposit (cr), credit(cr), credit (cr), amount credited, paid in, money in, credit amt, credit amt., cr amt, amount (cr)]
+    amount: [amount, amt, amt., transaction amount, txn amount, tran amount, amount (inr), amount(inr), amount (rs.), amount (rs), amount in inr]
+    drcr: [dr/cr, cr/dr, dr / cr, cr / dr, type, txn type dr/cr, debit/credit, d/c, drcr, cr/dr indicator, dr cr, transaction type dr/cr, indicator]
+    balance: [balance, balance (inr), balance(inr), balance (rs.), closing balance, closing bal, running balance, bal, bal., available balance, ledger balance, balance amount, balance (dr/cr), balance dr/cr, book balance]
+    txn_type: [transaction type, txn type, tran type, type, mode, transaction mode, channel, trans type, tran. type]
+    branch: [branch, branch code, br code, brn code, branch name, init. br, init br, init.br, branch/atm, sol id, brn, branch no]
+    serial: [sr no, sr. no., sr.no, s.no, s. no., s no, serial no, serial number, sl no, sl. no., sl.no, srl no, '#', tran id no, sno]
+  # Row markers (regex, case-insensitive) (medium confidence)
+  row_markers:
+    opening:
+      - '^\s*(opening\s+balance|op(ening)?\s*bal(ance)?|balance\s+(b/?f|brought\s+forward)|b/?f|brought\s+forward|balance\s+as\s+on|opening\s+bal\.?|bal\s*b/f)\b'
+    closing:
+      - '^\s*(closing\s+balance|clos(ing)?\s*bal(ance)?|balance\s+(c/?f|carried\s+forward)|c/?f|carried\s+forward|c/f\s+to\s+next\s+page|closing\s+bal\.?)\b'
+    page_total:
+      - '^\s*(page\s+total|total\s+for\s+(the\s+)?page|page\s+sub\s*total|sub\s*total|grand\s+total|total|totals|statement\s+total|transaction\s+total)\s*:?\s*$'
+      - '^\s*(total|page\s+total)\s*[:\-]?\s*[\d,.\s]+(dr|cr)?\s*$'
+    summary_block:
+      - '(?i)(dr|debit)\s*count'
+      - '(?i)(cr|credit)\s*count'
+      - '(?i)(no\.?\s+of|number\s+of|total\s+no\.?\s+of)\s+(debits?|credits?|transactions?)'
+      - '(?i)^\s*statement\s+summary'
+      - '(?i)^\s*(opening\s+balance|total\s+debits?|total\s+credits?|closing\s+balance)\s*[:|]'
+      - '(?i)(withdrawals?|debits?)\s+(count|total)'
+      - '(?i)^\s*(end\s+of\s+statement|\*+\s*end\s+of\s+statement\s*\*+|\*+\s*closing\s+balance\s*\*+|this\s+is\s+a\s+computer\s+generated|unless\s+the\s+constituent|registered\s+office|legends?\s+used)'
+
+ui:                             # local review UI (tools/serve_ui.py)
+  redaction_default: false      # on-screen redaction switch starts OFF (user decision 2026-12-22); header toggle per browser tab

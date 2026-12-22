@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Statement review - local</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Statement review <span class="sub">offline - local only</span></div>
+  <nav id="nav">
+    <a href="#/load" data-nav="load">Load statements</a>
+    <a href="#/docs" data-nav="docs">Documents</a>
+    <a href="#/rules" data-nav="rules">Rule hits</a>
+    <a href="#/map" data-nav="map">Fund Flow Map</a>
+    <a href="#/entities" data-nav="entities">Entities</a>
+    <a href="#/sources" data-nav="sources">Data Sources</a>
+    <a href="#/risk" data-nav="risk">Alerts &amp; Risk</a>
+    <a href="#/reports" data-nav="reports">Reports</a>
+  </nav>
+  <form id="searchForm" class="searchbox" role="search"><input type="search" id="searchBox" maxlength="200" placeholder="Search name, narration, UPI ID, ref, amount (25000 or 10000-50000), date" aria-label="Search all statements"><button type="submit">Search</button></form>
+  <label class="redtog" title="Hide names, account numbers, VPAs, narrations and page images on screen"><input type="checkbox" id="redactToggle"> Redact</label>
+  <div id="demoTag" class="demo hidden">DEMO DATA (synthetic)</div>
+</header>
+<main id="view"></main>
+<aside id="panel" class="panel hidden"></aside>
+<script src="/labels.js"></script>
+<script src="/map.js"></script>
+<script src="/analysis.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

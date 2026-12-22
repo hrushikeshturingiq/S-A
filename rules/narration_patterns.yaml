@@ -1,0 +1,276 @@
+# Narration patterns for Stage 2 (stage2/narration.py).
+# ALL LOW/MEDIUM CONFIDENCE: bank narration grammar is not published
+# officially and changes over time. Tried in order; first match wins for counterparty fields. channel null = tag only
+# (salary / loan EMI keep the channel found by the other patterns). Examples are SYNTHETIC. Tune on the labelled sample.
+# 2026-12-22: added two NEFT forms (IFSC/ref/name, IFSC-name-ref), ATM split from counter cash withdrawal,
+# interest + charges moved before card/ATM so 'DEBIT CARD ANNUAL FEE' is CHARGES.
+- id: upi_sbi_1
+  src_channel: upi
+  channel: UPI
+  tag: null
+  bank: sbi
+  pattern: ^(?:BY|TO)\s+TRANSFER-?\s*UPI/(?P<dir>CR|DR)/(?P<ref>\d{12})/(?P<name>[^/]+)/(?P<bank>[A-Z]{3,5})/(?P<vpa>[\w.\-]+@[\w.\-]+|[^/]*)/(?P<remark>.*)$
+  example: TO TRANSFER-UPI/DR/412345678901/RAVI KUMAR/SBIN/ravi@oksbi/Payment
+  source_url: https://www.terra-insight.com/insights/why-do-sbi-hdfc-and-icici-bank-statements-look-so-different
+  accessed: '2026-12-22'
+  confidence: low
+- id: upi_any_2
+  src_channel: upi
+  channel: UPI
+  tag: null
+  bank: any
+  pattern: ^UPI/(?P<ref>\d{12})/(?P<name>[^/]*)/(?P<vpa>[\w.\-]+@[\w.\-]+)/(?P<bank>[^/]*)/(?P<remark>.*)$
+  example: UPI/412345678901/RAVI KUMAR/ravi@okaxis/AXIS BANK/Rent
+  source_url: https://www.npci.org.in/what-we-do/upi/product-overview
+  accessed: '2026-12-22'
+  confidence: low
+- id: upi_icici_3
+  src_channel: upi
+  channel: UPI
+  tag: null
+  bank: icici
+  pattern: ^UPI/(?P<ref>\d{12})/(?P<remark>[^/]*)/(?P<vpa>[\w.\-]+@[\w.\-]+)/(?P<name>[^/]*)$
+  example: UPI/412345678901/Payment/sita@ybl/SITA DEVI
+  source_url: https://www.terra-insight.com/insights/why-do-sbi-hdfc-and-icici-bank-statements-look-so-different
+  accessed: '2026-12-22'
+  confidence: low
+- id: upi_hdfc_4
+  src_channel: upi
+  channel: UPI
+  tag: null
+  bank: hdfc
+  pattern: ^UPI-(?P<name>[^-]+)-(?P<vpa>[\w.\-]+@[\w.\-]+)-(?P<ifsc>[A-Z]{4}0[A-Z0-9]{6})-(?P<ref>\d{12})-(?P<remark>.*)$
+  example: UPI-RAVI KUMAR-ravi@okhdfcbank-HDFC0000001-412345678901-UPI
+  source_url: https://www.terra-insight.com/insights/why-do-sbi-hdfc-and-icici-bank-statements-look-so-different
+  accessed: '2026-12-22'
+  confidence: low
+- id: upi_any_5
+  src_channel: upi
+  channel: UPI
+  tag: null
+  bank: any
+  pattern: ^(?:UPI|UPIAR|UPIAB)[-/ ](?P<ref>\d{12})[-/ ](?P<name>[^-/]*)
+  example: UPIAR-412345678901-RAVI KUMAR
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: neft_any_ifsc_slash
+  src_channel: neft
+  channel: NEFT
+  tag: null
+  bank: any
+  pattern: ^NEFT\s*(?:CR|DR)?[-/ ]+(?P<ifsc>[A-Z]{4}0[A-Z0-9]{6})[-/ ]+(?P<ref>[A-Z0-9]{9,22})[-/ ]+(?P<name>[^/]+?)\s*(?:/(?P<remark>.*))?$
+  example: NEFT/FAKE0001234/N123456789012345/ACME TRADERS
+  source_url: synthetic format
+  accessed: '2026-12-22'
+  confidence: low
+- id: neft_any_ifsc_name_ref_dash
+  src_channel: neft
+  channel: NEFT
+  tag: null
+  bank: any
+  pattern: ^NEFT\s*(?:CR|DR)?-(?P<ifsc>[A-Z]{4}0[A-Z0-9]{6})-(?P<name>.+?)-(?P<ref>[A-Z0-9]{9,22})$
+  example: NEFT DR-FAKE0001234-ACME TRADERS-N123456789012345
+  source_url: synthetic format
+  accessed: '2026-12-22'
+  confidence: low
+- id: neft_any_1
+  src_channel: neft
+  channel: NEFT
+  tag: null
+  bank: any
+  pattern: ^NEFT[-/ ](?:(?P<dir>CR|DR)[-/ ])?(?P<ref>[A-Z]{4}[A-Z0-9]\d{6,16}|N\d{9,15}|[A-Z0-9]{12,18})[-/ ](?P<name>[^/-][^/]*?)(?:[-/ ](?P<bank>[A-Z]{4}0?[A-Z0-9]*|[^/]*))?$
+  example: NEFT-HDFCN52024123456789-SITA DEVI-HDFC BANK
+  source_url: https://www.ujjivansfb.bank.in/banking-blogs/banking-services/utr-number-track-payment
+  accessed: '2026-12-22'
+  confidence: low
+- id: neft_hdfc_2
+  src_channel: neft
+  channel: NEFT
+  tag: null
+  bank: hdfc
+  pattern: ^NEFT\s+(?:CR|DR)-(?P<ifsc>[A-Z]{4}0[A-Z0-9]{6})-(?P<name>[^-]+)-[^-]*-(?P<ref>[A-Z0-9]{10,18})$
+  example: NEFT CR-ICIC0000001-RAVI KUMAR-ACME TRADERS-ICICN52024123456
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: neft_sbi_3
+  src_channel: neft
+  channel: NEFT
+  tag: null
+  bank: sbi
+  pattern: ^(?:BY|TO)\s+TRANSFER-?\s*NEFT\*(?P<ifsc>[A-Z]{4}0[A-Z0-9]{6})\*(?P<ref>[A-Z0-9]+)\*(?P<name>[^*]+)
+  example: BY TRANSFER-NEFT*HDFC0000001*HDFCN52024123456789*RAVI KUMAR
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: rtgs_any_1
+  src_channel: rtgs
+  channel: RTGS
+  tag: null
+  bank: any
+  pattern: ^RTGS[-/ ](?:(?P<dir>CR|DR)[-/ ])?(?P<ref>[A-Z]{4}R\d{10,14}|[A-Z0-9]{16,22})[-/ ](?P<name>[^/-][^/]*?)(?:[-/ ](?P<bank>[^/]*))?$
+  example: RTGS-HDFCR52024123400001-ACME TRADERS PVT LTD-HDFC BANK
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: rtgs_sbi_2
+  src_channel: rtgs
+  channel: RTGS
+  tag: null
+  bank: sbi
+  pattern: ^(?:BY|TO)\s+TRANSFER-?\s*RTGS\s+(?P<ifsc>[A-Z]{4}0[A-Z0-9]{6})\s*(?P<ref>[A-Z0-9]+)\s*(?P<name>.*)$
+  example: BY TRANSFER-RTGS SBIN0000001 SBINR52024123400001 ACME TRADERS
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: imps_any_1
+  src_channel: imps
+  channel: IMPS
+  tag: null
+  bank: any
+  pattern: ^(?:MMT/)?IMPS[/-](?:(?P<mode>P2A|P2P|P2M|P2U)[/-])?(?P<ref>\d{12})[/-](?P<name>[^/-][^/]*?)(?:[/-](?P<bank>[^/]*))?(?:[/-](?P<remark>.*))?$
+  example: IMPS/P2A/412345678901/RAVI KUMAR/HDFCBANK
+  source_url: https://www.npci.org.in/what-we-do/imps/product-overview
+  accessed: '2026-12-22'
+  confidence: low
+- id: imps_any_2
+  src_channel: imps
+  channel: IMPS
+  tag: null
+  bank: any
+  pattern: ^MMT/IMPS/(?P<ref>\d{12})/(?P<remark>[^/]*)/(?P<name>[^/]*)/(?P<bank>.*)$
+  example: MMT/IMPS/412345678901/RENT/RAVI KUMAR/HDFC BANK
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: interest_any_1
+  src_channel: interest
+  channel: INTEREST
+  tag: null
+  bank: any
+  pattern: ^(?:INT\.?\s*PD|INT\.?\s*PAID|INTEREST\s+PAID|INT\.?\s*COLL|INT\.?\s*CR|SB\s+INT|CREDIT\s+INTEREST|INTEREST\s+CREDIT|INT\s+ON)(?:[-/ :].*)?$
+  example: INT.PD:01-04-2025 to 30-06-2025
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: charges_any_1
+  src_channel: charges
+  channel: CHARGES
+  tag: null
+  bank: any
+  pattern: ^(?:.*\b(?:CHRG|CHRGS|CHARGES?|CHG|FEE|SMS\s*ALERT|AMC|PROC(?:ESSING)?\s+FEE|MIN(?:IMUM)?\s*BAL(?:ANCE)?\s*CH(?:ARGE)?S?|GST|IGST|CGST|SGST|SERVICE\s+TAX|ANNUAL\s+FEE)\b.*)$
+  example: SMS ALERT CHARGES Q1 + GST
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: atm_any_1
+  src_channel: atm
+  channel: ATM
+  tag: null
+  bank: any
+  pattern: ^(?:ATW|NWD|AWB|EAW|ATM\s*(?:WDL|WITHDRAWAL|CASH)?)\b[-/ *]*(?P<remark>.*)$
+  example: ATM WDL/ATM12345/MUMBAI
+  source_url: synthetic format (split from atm_cash_withdrawal)
+  accessed: '2026-12-22'
+  confidence: low
+- id: atm_cash_withdrawal_any_1
+  src_channel: atm_cash_withdrawal
+  channel: CASH_WITHDRAWAL
+  tag: null
+  bank: any
+  pattern: ^(?:ATW|NWD|AWB|EAW|ATM\s*(?:WDL|WITHDRAWAL|CASH)|CASH\s*WDL|CASH\s+WITHDRAWAL|SELF\s+WITHDRAWAL|BY\s+CASH)[-/ *]*(?P<ref>\d{4,16})?[-/ ]*(?P<remark>.*)$
+  example: ATM WDL-412345-MUMBAI
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: cash_deposit_any_1
+  src_channel: cash_deposit
+  channel: CASH_DEPOSIT
+  tag: null
+  bank: any
+  pattern: ^(?:CASH\s*DEP(?:OSIT)?|BY\s+CASH|CDM|CSH\s*DEP|CASH\s+DEPOSIT\s+BY|CASH\s+DEP\s+CDM)[-/ *]*(?P<ref>\d{3,16})?[-/ ]*(?P<remark>.*)$
+  example: CASH DEP-CDM-MUMBAI
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: cheque_any_1
+  src_channel: cheque
+  channel: CHEQUE
+  tag: null
+  bank: any
+  pattern: ^(?:CHQ\s*DEP|CHEQUE\s*DEP(?:OSIT)?|CLG|TO\s+CLG|BY\s+CLG|CLEARING|CHQ\s+PAID|CHQ\s+PAID\s+TO|CHEQUE\s+PAID|INW\s*CLG|OW\s*CLG|CTS|CHQ)[-/ :*]*(?:NO\.?\s*)?(?P<ref>\d{6})?[-/ ]*(?P<name>.*)$
+  example: CHQ PAID-123456-ACME TRADERS
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: cheque_return_any_1
+  src_channel: cheque_return
+  channel: REVERSAL
+  tag: null
+  bank: any
+  pattern: ^(?:CHQ|CHEQUE|INW|OW|CLG)?\s*(?:RTN|RETURN(?:ED)?|BOUNCE|DISHON(?:OU?R)?(?:ED)?)[-/ :*]*(?P<ref>\d{6})?[-/ ]*(?P<remark>.*)$
+  example: CHQ RTN-123456-FUNDS INSUFFICIENT
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: nach_ecs_any_1
+  src_channel: nach_ecs
+  channel: NACH
+  tag: null
+  bank: any
+  pattern: ^(?:ACH|NACH|ECS)[-/ ]*(?P<dir>D|C|DR|CR)?[-/ ]*(?P<name>[^/-][^/]*?)[-/ ]*(?P<ref>\d{6,20})?$
+  example: ACH D- HOME LOANS LTD-123456789
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: pos_card_any_1
+  src_channel: pos_card
+  channel: POS
+  tag: null
+  bank: any
+  pattern: ^(?:POS|PUR|ECOM|ECOMM|DEBIT\s+CARD|VISA|MASTERCARD|RUPAY|PCD)[-/ *]*(?P<card>[Xx*]{2,}\d{4}|\d{4}[Xx*]+\d{4})?[-/ ]*(?P<name>.*)$
+  example: POS 4567XXXXXXXX1234 BIG BAZAAR MUMBAI
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: reversal_any_1
+  src_channel: reversal
+  channel: REVERSAL
+  tag: null
+  bank: any
+  pattern: ^(?:.*\b(?:REV|REVERSAL|REVERSED|RTN|RETURN(?:ED)?|REFUND|FAILED\s+TXN|CHARGEBACK|AUTO\s+REVERSAL)\b.*)$
+  example: REV-UPI/412345678901/RAVI KUMAR
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: internal_transfer_any_1
+  src_channel: internal_transfer
+  channel: TRANSFER
+  tag: null
+  bank: any
+  pattern: ^(?:BY|TO)?\s*(?:TRF|TRANSFER|TFR|INTERNAL\s+TRANSFER|FT|FUND\s+TRANSFER|SELF|OWN\s+ACC(?:OUNT)?)\b[-/ :*]*(?P<acct>[Xx*]*\d{3,18})?[-/ ]*(?P<name>.*)$
+  example: TO TRANSFER-FT-XXXX1234 SELF
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: salary_any_1
+  src_channel: salary
+  channel: null
+  tag: salary
+  bank: any
+  pattern: ^(?:.*\b(?:SALARY|SAL\s+CR|SAL|PAYROLL|WAGES|STIPEND)\b.*)$
+  example: NEFT-ACME LTD-SALARY JAN
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
+- id: loan_emi_any_1
+  src_channel: loan_emi
+  channel: null
+  tag: loan_emi
+  bank: any
+  pattern: ^(?:.*\b(?:EMI|LOAN\s+(?:REPAY|INSTALMENT|INSTALLMENT)|LN\s*A/?C|INSTALMENT|INSTALLMENT)\b.*)$
+  example: ACH D- HOME LOANS LTD EMI 1234
+  source_url: memory
+  accessed: '2026-12-22'
+  confidence: low
